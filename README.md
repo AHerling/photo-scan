@@ -4,7 +4,53 @@ A desktop application for SANE scanners on Linux. It finds your scanner,
 scans documents and photographs, and automatically detects and crops the
 photographs lying on the scanner bed.
 
+[![Download Photo Scan](docs/download-button.svg)](https://github.com/AHerling/photo-scan/releases/latest)
+
+For Fedora 44 and systems based on it, such as Nobara 44. Free, no account needed.
+
 ![Photo Scan in simple mode](data/screenshots/simple-mode.png)
+
+## How to install
+
+1. Open the **[download page](https://github.com/AHerling/photo-scan/releases/latest)**.
+2. Under **Assets**, click the file that ends in **`.noarch.rpm`**. Ignore the
+   "Source code" files.
+3. Open your downloads folder and double-click the file. Your software app
+   opens; click **Install** and type your password when asked.
+4. Open **Photo Scan** from your applications menu, with your scanner
+   connected and switched on.
+
+To update, do the same with the newest file.
+
+<details>
+<summary><b>Double-clicking did not work?</b></summary>
+
+Right-click an empty spot in your downloads folder, choose **Open in
+Terminal**, type this line and press Enter:
+
+```bash
+sudo dnf install ./photo-scan-*.noarch.rpm
+```
+
+Type your password when asked; nothing appears while you type, which is
+normal. Then confirm the installation. If you have downloaded more than one version, delete
+the older files first.
+
+</details>
+
+<details>
+<summary><b>How do I remove it?</b></summary>
+
+Remove it in your software app, or run `sudo dnf remove photo-scan` in a
+terminal. Your scans are kept.
+
+</details>
+
+**Scanner not found?** See [Permissions](#permissions). **Something else
+wrong?** [Tell us about it](https://github.com/AHerling/photo-scan/issues).
+
+Other Linux systems have no ready-made package of the current version; see
+[Running from source](#running-from-source). Photo Scan is not on Flathub yet.
 
 ## The two modes
 
@@ -46,35 +92,7 @@ Both modes drive the same state machine and the same backend. Changing a
 value in the simple mode updates the full form too, so switching modes never
 loses a setting.
 
-## Installing
-
-### Flatpak
-
-Once the application is published to Flathub it will be available through
-Flathub and every client built on it, including Bazaar:
-
-```bash
-flatpak install flathub io.github.AHerling.photo-scan
-```
-
-### RPM (Fedora)
-
-The package is built from the spec in this repository. From a checkout:
-
-```bash
-sudo dnf install ./photo-scan-0.2.1-1.fc44.noarch.rpm
-```
-
-It is also published as a COPR repository, which installs the same package
-together with its dependencies:
-
-```bash
-sudo dnf install dnf-plugins-core
-sudo dnf copr enable @<your-account>/photo-scan
-sudo dnf install photo-scan
-```
-
-### From source
+## Running from source
 
 Photo Scan needs Python 3.12 or newer and the system packages listed below.
 The dependencies are system packages on purpose: there is nothing to install
@@ -100,7 +118,7 @@ pip install .
 photo-scan
 ```
 
-### What the scanner needs
+### What each package is for
 
 | Package | What it provides |
 |---|---|
