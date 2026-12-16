@@ -12,15 +12,16 @@ For Fedora 44 and systems based on it, such as Nobara 44. Free, no account neede
 
 ## How to install
 
-1. Open the **[download page](https://github.com/AHerling/photo-scan/releases/latest)**.
-2. Under **Assets**, click the file that ends in **`.noarch.rpm`**. Ignore the
-   "Source code" files.
-3. Open your downloads folder and double-click the file. Your software app
+**[⬇ Download the latest RPM (version 0.2.1)](https://github.com/AHerling/photo-scan/releases/download/v0.2.1/photo-scan-0.2.1-1.fc44.noarch.rpm)**
+
+1. Click the link above to download the file.
+2. Open your downloads folder and double-click the file. Your software app
    opens; click **Install** and type your password when asked.
-4. Open **Photo Scan** from your applications menu, with your scanner
+3. Open **Photo Scan** from your applications menu, with your scanner
    connected and switched on.
 
-To update, do the same with the newest file.
+To update, do the same with the newest file. All versions are on the
+[releases page](https://github.com/AHerling/photo-scan/releases).
 
 <details>
 <summary><b>Double-clicking did not work?</b></summary>
@@ -50,7 +51,7 @@ terminal. Your scans are kept.
 wrong?** [Tell us about it](https://github.com/AHerling/photo-scan/issues).
 
 Other Linux systems have no ready-made package of the current version; see
-[Running from source](#running-from-source). Photo Scan is not on Flathub yet.
+[Running from source](#running-from-source).
 
 ## The two modes
 
