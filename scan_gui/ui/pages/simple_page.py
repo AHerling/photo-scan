@@ -141,16 +141,22 @@ class SimplePage(QWidget):
         # Let the full form know what the simple mode settled on.
         self.settings_changed.emit(self.current_values())
 
-    def set_options_failed(self, message: str) -> None:
+    def clear_options(self) -> None:
+        """Forget the previous scanner's options; Start is off until new ones."""
         self._options_loaded = False
         self._colour_option = ""
         self._resolution_option = ""
-        self._colour.clear()
-        self._resolution.clear()
+        for combo in (self._colour, self._resolution):
+            combo.blockSignals(True)
+            combo.clear()
+            combo.blockSignals(False)
+        self._update_enabled()
+
+    def set_options_failed(self, message: str) -> None:
+        self.clear_options()
         self._form.setRowVisible(self._colour_row, False)
         self._form.setRowVisible(self._resolution_row, False)
         self.set_status(message)
-        self._update_enabled()
 
     def set_status(self, text: str) -> None:
         self._status.setText(text)

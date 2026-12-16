@@ -101,10 +101,12 @@ class OptionsPage(QWidget):
 
     def set_device(self, device: Device | None) -> None:
         self._device = device
+        # The old form belongs to the previous scanner.
+        self._descriptors = []
+        self._clear_form()
         if device is None:
             self._device_label.setText("No scanner selected.")
-            self._descriptors = []
-            self._clear_form()
+            self._status.setText("")
         else:
             self._device_label.setText(f"{device.description}  ({device.name})")
             self._status.setText("Loading options…")

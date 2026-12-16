@@ -189,11 +189,27 @@ class MainWindow(QMainWindow):
 
     def _on_devices_found(self, devices: list) -> None:
         self._devices = list(devices)
+        names = {device.name for device in devices}
+        working = self._state.state in (AppState.SCANNING, AppState.PROCESSING)
+        if working and self._device is not None and self._device.name not in names:
+            # A scanner that is busy scanning may not answer the discovery.
+            self._devices.append(self._device)
+            names.add(self._device.name)
         self._device_page.set_busy(False)
-        self._device_page.set_devices(devices)
+        self._device_page.set_devices(self._devices)
         self._simple_page.set_devices(self._devices)
-        # Restore previous selection if that device is still present.
-        self._device_page.select_device_named(self._config.get("last_device"))
+
+        if self._device is None:
+            # Restore the scanner used last time, if it is there.
+            self._device_page.select_device_named(self._config.get("last_device"))
+        elif self._device.name not in names:
+            # It is gone for now, but stays remembered for the next refresh.
+            self._on_device_selected(None, remember=False)
+        else:
+            # Still there: keep it along with its settings.
+            self._device_page.show_device(self._device.name)
+            if not self._options and not self._loader.busy and not working:
+                self._on_device_selected(self._device)
         if not devices:
             self.statusBar().showMessage("No scanners found.")
             self._simple_page.set_status(
@@ -207,16 +223,21 @@ class MainWindow(QMainWindow):
         self._simple_page.set_status(f"Device scan failed: {message}")
         self.statusBar().showMessage(f"Device scan failed: {message}")
 
-    def _on_device_selected(self, device: Device | None) -> None:
+    def _on_device_selected(
+        self, device: Device | None, remember: bool = True
+    ) -> None:
         self._device = device
+        self._device_page.show_device(device.name if device else None)
         self._options_page.set_device(device)
         self._scan_page.set_device(device)
         self._scan_page.clear_preview()
         self._previewing = False
         self._simple_page.set_selected_device(device.name if device else None)
+        self._simple_page.clear_options()
         self._options = []
         self._option_values = {}
         if device is None:
+            self._loader.cancel()
             self._state.transition(AppState.NO_DEVICE)
             self.statusBar().showMessage("No scanner selected.")
             self._simple_page.set_status("Choose a scanner to get started.")
@@ -225,8 +246,9 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Selected: {device.name}")
             self._simple_page.set_status("Reading the scanner's options…")
             self._options_page.load_requested.emit(device.name)
-        self._config["last_device"] = device.name if device else None
-        save_config(self._config)
+        if remember:
+            self._config["last_device"] = device.name if device else None
+            save_config(self._config)
 
     def _on_simple_printer_selected(self, name: str) -> None:
         """The scanner was picked in the simple mode."""

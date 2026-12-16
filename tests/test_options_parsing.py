@@ -139,6 +139,11 @@ class BuildArgumentsTest(unittest.TestCase):
         arguments = build_option_arguments(options, {"l": "0"})
         self.assertEqual(arguments, ["-l", "0"])
 
+    def test_bool_values_are_glued_to_the_flag(self):
+        options = parse_options(PIXMA.read_text(encoding="utf-8"))
+        arguments = build_option_arguments(options, {"gamma-correction": "no"})
+        self.assertEqual(arguments, ["--gamma-correction=no"])
+
 
 if __name__ == "__main__":
     unittest.main()

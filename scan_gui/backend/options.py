@@ -119,8 +119,13 @@ def build_option_arguments(
         value = values.get(option.name)
         if value is None or value == "":
             continue
-        arguments.append(option.flag or f"--{option.name}")
-        arguments.append(str(value))
+        flag = option.flag or f"--{option.name}"
+        if option.type == OptionType.BOOL:
+            # The value of a BOOL option is optional to scanimage, so it only
+            # counts when glued on; "--flag yes" is rejected as a stray word.
+            arguments.append(f"{flag}={value}")
+        else:
+            arguments += [flag, str(value)]
     return arguments
 
 
@@ -227,25 +232,42 @@ class OptionLoader(QObject):
         self._process = QProcess(self)
         self._process.finished.connect(self._on_finished)
         self._process.errorOccurred.connect(self._on_error)
+        self._discard = False             # the running result is not wanted
+        self._pending: str | None = None  # device to load once it has died
 
     @property
     def busy(self) -> bool:
         return self._process.state() != QProcess.ProcessState.NotRunning
 
     def load(self, device: str) -> None:
-        """Start loading the options of `device`. Ignored if one is running."""
+        """Load the options of `device`, replacing a load that is running."""
         if self.busy:
+            self.cancel()
+            self._pending = device
             return
+        self._discard = False
         self.load_started.emit()
         self._process.start("scanimage", ["-d", device] + ALL_OPTIONS_ARGS)
 
+    def cancel(self) -> None:
+        """Abandon the running load; nothing is reported for it."""
+        self._pending = None
+        if self.busy:
+            self._discard = True
+            self._process.kill()
+
     def stop(self) -> None:
         """Kill any in-flight scanimage process (call on window close)."""
+        self.cancel()
         if self.busy:
-            self._process.kill()
             self._process.waitForFinished(1000)
 
     def _on_finished(self, exit_code: int, _status) -> None:
+        if self._discard:
+            device, self._pending = self._pending, None
+            if device is not None:
+                self.load(device)
+            return
         stdout = self._process.readAllStandardOutput().data().decode("utf-8", "replace")
         if exit_code != 0:
             stderr = self._process.readAllStandardError().data().decode("utf-8", "replace")

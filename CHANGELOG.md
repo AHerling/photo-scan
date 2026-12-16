@@ -5,6 +5,19 @@ All notable changes to Photo Scan are recorded here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [semantic versioning](https://semver.org/).
 
+## Unreleased
+
+### Fixed
+
+- Numeric options edited in Pro mode are passed to the scanner; they were
+  silently ignored. The minimum can now be picked too.
+- Yes/no options in Pro mode work. They are drop-downs now, so "no" and "not
+  set" are different choices.
+- Refreshing the scanner list keeps the selected scanner and its settings
+  instead of switching to another scanner or forgetting the last one.
+- Switching scanners while options are still loading no longer shows the
+  options of the previous scanner, and Start stays off until they arrive.
+
 ## 0.2.0 — 2026-10-21
 
 The first public release.
