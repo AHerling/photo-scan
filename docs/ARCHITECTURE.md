@@ -9,7 +9,7 @@ automatically detects and crops photographs from the scanned image.
 | Decision | Choice | Why |
 |---|---|---|
 | GUI toolkit | **Qt 6 / PySide6** (system RPM `python3-pyside6`) | Already installed on the target machine, mature widgets, good async primitives |
-| SANE access | **`scanimage` subprocess** via `QProcess` | No new dependencies, process isolation, trivial cancellation (`kill()`) |
+| SANE access | **`scanimage` subprocess** via `QProcess` | No new dependencies, process isolation, simple cancellation (SIGINT) |
 | Dependencies | **System Python + RPMs** (`python3-pyside6`, `python3-opencv`, `python3-numpy`, `sane-backends`, `sane-airscan`, `avahi`) | Everything is already present on the distributions we target; no virtual environment needed |
 | Scope | Simple mode for everyday use, Pro mode for full control | One application, two depths of control |
 
@@ -51,11 +51,11 @@ photo-scan/
 │       ├── pages/
 │       │   ├── simple_page.py      # the everyday view: scanner, colour, resolution, folder, start
 │       │   ├── device_page.py      # scanner list, refresh
-│       │   ├── options_page.py     # generated option form, Apply, presets
-│       │   ├── scan_page.py        # Start/Cancel, progress bar, log
-│       │   └── results_page.py     # preview grid of cropped photos
+│       │   ├── options_page.py     # generated option form, presets
+│       │   └── scan_page.py        # Start/Cancel, preview, progress bar, log
 │       └── widgets/
 │           ├── option_widgets.py   # factory: OptionDescriptor → Qt widget
+│           ├── results_view.py     # preview grid of cropped photos (simple mode)
 │           └── selection_view.py   # the area selection view
 └── tests/
     ├── fixtures/                   # captured scanimage output (no hardware needed)
@@ -66,6 +66,7 @@ photo-scan/
     ├── test_simple_options.py
     ├── test_scan.py
     ├── test_area.py
+    ├── test_main_window.py         # the real window against a fake scanimage
     └── test_*.py
 ```
 
@@ -95,7 +96,8 @@ NO_DEVICE → DEVICE_SELECTED → OPTIONS_LOADED → SCANNING → PROCESSING →
 
 - **All `scanimage` calls go through `QProcess`** — Qt's event loop makes them
   async for free: `readyReadStandardError` → progress, `finished` → completion,
-  `kill()` → cancel.
+  SIGINT → cancel. `scanimage` stops the scanner on SIGINT only; SIGTERM and
+  SIGKILL end it with the scanner still running, so `kill()` is the last resort.
 - **OpenCV detection/crop runs in `QThreadPool`** via a `QRunnable`
   (`processing/worker.py`), reporting back over Qt signals.
 - The GUI thread never blocks. Scanning at 1200 DPI takes minutes.
@@ -106,8 +108,8 @@ The window has a **Mode** drop-down in its header:
 
 | Mode | What it shows |
 |---|---|
-| **Simple mode** (default) | The everyday view: scanner, colour, resolution, output folder, *Start scan*. Everything is greyed out until the information it needs has arrived. |
-| **Pro Mode** | The full view: sidebar with the Scanner, Options, Scan and Results pages — every SANE option, presets, the log, the lock file. |
+| **Simple mode** (default) | The everyday view: scanner, colour, resolution, output folder, *Start scan*, *Cancel*, and the photographs found. Everything is greyed out until the information it needs has arrived. |
+| **Pro Mode** | The full view: sidebar with the Scanner, Options and Scan pages — every SANE option, presets, the log, the lock file. No photo detection. |
 
 Both modes drive the same state machine and the same backend; the simple
 mode only adds a short list of choices on top (`simple_options.py`):
@@ -116,7 +118,11 @@ mode only adds a short list of choices on top (`simple_options.py`):
   black & white; scanners without a scan mode fall back to their bit depth.
 * **Resolution** — the well-known steps that fit inside the scanner's own
   range, highest first (1200, 600, 300, 200, 150, 100, 75, 50 — only those
-  the scanner accepts).
+  the scanner accepts), plus the ends of that range. The highest up to
+  1200 dpi is preselected.
+
+A scan belongs to the mode it was started in: only those started in the simple
+mode are searched for photographs, whatever mode is shown when they finish.
 
 Changing a value in the simple mode updates the full form too, so switching
 modes never loses a setting.
@@ -144,6 +150,8 @@ modes never loses a setting.
    **Options are set on the command line, not with `-o`:** scanimage's `-o`
    is `--output-file`. `scanimage -d DEV --resolution 1200 --mode Color` is
    the correct form, and the names printed by `-A` are accepted verbatim.
+   BOOL options need the value glued on (`--gamma=yes`), and setting an
+   inactive option makes scanimage fail.
 
 2. **Progress.** `--progress` writes `Progress: 3.9%\rProgress: 7.8%\r…` to
    stderr — carriage-return separated, so the parser must split on `\r` as
@@ -160,7 +168,8 @@ modes never loses a setting.
    5×5, then keep the external contours that are at least 1.5 % of the page,
    at least 45 % filled, not more than 3.5:1 elongated and at least 1 % away
    from the page edge. The four biggest candidates win and are numbered in
-   reading order (top to bottom, left to right). The search runs on a copy
+   reading order (row by row, left to right); the others are counted and
+   reported. The search runs on a copy
    scaled to 2400 px wide, but the crops are taken from the full-resolution
    scan with a perspective transform, so the photos keep their original
    pixels.

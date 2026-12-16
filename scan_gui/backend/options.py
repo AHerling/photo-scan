@@ -24,13 +24,6 @@ from PySide6.QtCore import QObject, QProcess, Signal
 from scan_gui.models import OptionConstraint, OptionDescriptor, OptionType
 
 
-def find_option(options, name):
-    for option in options:
-        if option.name == name:
-            return option
-    return None
-
-
 def option_minimum(option: OptionDescriptor):
     """The smallest value an option accepts, if known."""
     constraint = option.constraint
@@ -162,7 +155,9 @@ def _build_option(header: re.Match, description_lines: list[str]) -> OptionDescr
         constraint = (OptionConstraint.LIST, choices)
     else:
         spec = _BRACKET_RE.sub("", rest).strip().removesuffix(",...").strip()
-        range_match = _RANGE_RE.match(spec)
+        # Options the scanner can set by itself print "auto|" first. Leaving
+        # a range unset means the same thing, so only lists keep the word.
+        range_match = _RANGE_RE.match(spec.removeprefix("auto|"))
         free_match = _FREE_TYPE_RE.match(spec)
         if range_match:
             low = float(range_match.group("min"))

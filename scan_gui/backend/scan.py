@@ -1,16 +1,18 @@
 """Scan execution — milestone 3.
 
 ScanJob wraps `scanimage` in a QProcess: the progress percentage is streamed
-from stderr, cancel() kills the process, and the raw TIFF is written to the
+from stderr, cancel() stops the process, and the raw TIFF is written to the
 configured output directory under a sequential number.
 
 Layering rule for the backend: QtCore only, never QtWidgets.
 """
 
+import os
 import re
+import signal
 from pathlib import Path
 
-from PySide6.QtCore import QLockFile, QObject, QProcess, Signal
+from PySide6.QtCore import QLockFile, QObject, QProcess, QTimer, Signal
 
 from scan_gui.backend.options import build_option_arguments
 from scan_gui.models import OptionDescriptor
@@ -23,6 +25,9 @@ _NUMBER_RE = re.compile(r"^(?P<number>\d{6})\.")
 
 OUTPUT_FORMAT = "tiff"
 LOCK_FILENAME = ".scan.lock"
+
+# How long a cancelled scanimage may take to stop the scanner.
+CANCEL_TIMEOUT_MS = 5000
 
 
 def parse_progress(text: str) -> int | None:
@@ -60,9 +65,12 @@ def next_number(directory: Path, extension: str = OUTPUT_FORMAT) -> int:
 
 
 def next_output_path(directory: Path, extension: str = OUTPUT_FORMAT) -> Path:
-    """Return the next free numbered output path, e.g. `000007.tiff`."""
+    """Return the next free numbered output path, e.g. `000007.tiff`.
+
+    Only looks; the directory is created when a scan starts. An unreadable
+    directory raises OSError.
+    """
     directory = Path(directory)
-    directory.mkdir(parents=True, exist_ok=True)
     return directory / f"{next_number(directory, extension):06d}.{extension}"
 
 
@@ -106,6 +114,10 @@ class ScanJob(QObject):
         self._percent = 0
         self._cancelled = False
         self._lock: QLockFile | None = None
+        self._kill_timer = QTimer(self)
+        self._kill_timer.setSingleShot(True)
+        self._kill_timer.setInterval(CANCEL_TIMEOUT_MS)
+        self._kill_timer.timeout.connect(self._process.kill)
 
     @property
     def busy(self) -> bool:
@@ -128,17 +140,25 @@ class ScanJob(QObject):
             return False
 
         self._output_path = Path(output_path)
-        self._output_path.parent.mkdir(parents=True, exist_ok=True)
+        folder = self._output_path.parent
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            self.failed.emit(f"Cannot use the folder {folder}: {exc.strerror}")
+            return False
         # Only ever delete a file this scan created — a pre-existing file in
         # the output folder belongs to the user.
         self._created_output = not self._output_path.exists()
 
         # scan.sh used flock to keep two scans from colliding; QLockFile does
         # the same and clears the lock when the process dies.
-        self._lock = QLockFile(str(self._output_path.parent / LOCK_FILENAME))
+        self._lock = QLockFile(str(folder / LOCK_FILENAME))
         self._lock.setStaleLockTime(0)
         if not self._lock.tryLock(0):
-            self.failed.emit("Another scan is already running.")
+            if self._lock.error() == QLockFile.LockError.LockFailedError:
+                self.failed.emit("Another scan is already running.")
+            else:
+                self.failed.emit(f"Cannot write to the folder {folder}.")
             return False
 
         command = build_scan_command(device, options, values, self._output_path)
@@ -151,18 +171,33 @@ class ScanJob(QObject):
         return True
 
     def cancel(self) -> None:
-        """Kill the running scan."""
-        if not self.busy:
+        """Stop the running scan, by force if it does not react."""
+        if not self.busy or self._cancelled:
             return
-        self._cancelled = True
-        self._process.kill()
+        self._interrupt()
+        self._kill_timer.start()
 
     def stop(self) -> None:
-        """Kill the running scan and wait for it to die (call on close)."""
+        """Stop the running scan and wait for it to end (call on close)."""
         if self.busy:
-            self._cancelled = True
+            if not self._cancelled:
+                self._interrupt()
+            if not self._process.waitForFinished(CANCEL_TIMEOUT_MS):
+                self._process.kill()
+                self._process.waitForFinished(1000)
+
+    def _interrupt(self) -> None:
+        """Ask scanimage to stop the scanner and exit.
+
+        Of the signals it only handles SIGINT by cancelling the scan on the
+        device; SIGTERM and SIGKILL end it with the scanner still running.
+        """
+        self._cancelled = True
+        pid = self._process.processId()
+        if pid:
+            os.kill(pid, signal.SIGINT)
+        else:
             self._process.kill()
-            self._process.waitForFinished(1000)
 
     # ---- process events ----
 
@@ -184,6 +219,7 @@ class ScanJob(QObject):
             self.progress.emit(percent)
 
     def _on_finished(self, exit_code: int, _status) -> None:
+        self._kill_timer.stop()
         chunks, _ = split_chunks(self._buffer, final=True)
         self._buffer = ""
         for chunk in chunks:

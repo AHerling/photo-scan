@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from scan_gui.backend.options import parse_options
-from scan_gui.simple_options import colour_choices, resolution_choices
+from scan_gui.simple_options import colour_choices, default_resolution, resolution_choices
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -77,6 +77,26 @@ class ResolutionChoiceTest(unittest.TestCase):
     def test_the_label_carries_the_unit(self):
         choices = resolution_choices(load("scanimage_A_pixma.txt"))
         self.assertTrue(choices[0].label.endswith(" dpi"))
+
+    def choices(self, spec):
+        return resolution_choices(parse_options(f"    --resolution {spec}\n"))
+
+    def test_the_default_is_the_highest_sensible_one(self):
+        for spec, expected in (
+            ("75..4800dpi (in steps of 1) [75]", "1200"),
+            ("75..600dpi (in steps of 1) [75]", "600"),
+            ("auto|150|2400dpi [150]", "150"),
+            ("2400|4800dpi [2400]", "2400"),
+        ):
+            with self.subTest(spec=spec):
+                self.assertEqual(default_resolution(self.choices(spec)), expected)
+        self.assertIsNone(default_resolution([]))
+
+    def test_higher_resolutions_stay_available(self):
+        self.assertEqual(self.choices("75..4800dpi (in steps of 1) [75]")[0].value, "4800")
+
+    def test_an_inactive_option_offers_nothing(self):
+        self.assertEqual(self.choices("75..600dpi [inactive]"), [])
 
     def test_no_resolution_option_means_no_choices(self):
         options = [

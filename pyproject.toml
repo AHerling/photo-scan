@@ -1,12 +1,12 @@
 [project]
 name = "photo-scan"
-version = "0.2.0"
+version = "0.2.1"
 description = "Photo Scan — Qt6 GUI for SANE scanners with automatic photo detection and cropping"
 readme = "README.md"
 license = {text = "MIT"}
 requires-python = ">=3.12"
 # Dependencies are system packages on Linux (SANE/Qt):
-#   Fedora: sudo dnf install python3-pyside6 python3-opencv sane-backends sane-airscan avahi
+#   Fedora: sudo dnf install python3-pyside6 python3-opencv qt6-qtimageformats sane-backends sane-airscan avahi
 dependencies = []
 
 # Photo Scan is a desktop application and has no command-line interface.

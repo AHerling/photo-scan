@@ -14,8 +14,8 @@ from scan_gui.processing import photos
 class PhotoWorkerSignals(QObject):
     """Signals emitted by the worker thread."""
 
-    finished = Signal(list)  # list[Path]
-    failed = Signal(str)     # human-readable message
+    finished = Signal(list, int)  # list[Path], candidates left out
+    failed = Signal(str)          # human-readable message
 
 
 class PhotoTask(QRunnable):
@@ -31,7 +31,7 @@ class PhotoTask(QRunnable):
     @Slot()
     def run(self) -> None:
         try:
-            written = photos.process_scan(
+            result = photos.process_scan(
                 self._scan_path, self._output_dir, self._start_number
             )
         except photos.DetectionError as exc:
@@ -39,4 +39,4 @@ class PhotoTask(QRunnable):
         except Exception as exc:  # never let the pool thread die on us
             self.signals.failed.emit(f"Photo detection failed: {exc}")
         else:
-            self.signals.finished.emit(written)
+            self.signals.finished.emit(result.paths, result.skipped)

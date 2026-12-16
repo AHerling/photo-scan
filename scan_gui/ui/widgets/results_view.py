@@ -1,7 +1,7 @@
-"""Page 4: scan results — milestone 4.
+"""The photographs found in the last scan, shown below the simple mode's form.
 
-Shows a preview grid of the photographs detected and cropped from the raw
-scan, plus an "open output folder" action.
+A preview grid of the photographs cropped from the raw scan, plus an "open
+output folder" action.
 """
 
 from pathlib import Path
@@ -18,17 +18,16 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from scan_gui.processing.photos import MAX_PHOTOS
+
 THUMBNAIL_SIZE = QSize(220, 220)
 
 
-class ResultsPage(QWidget):
+class ResultsView(QWidget):
     """Preview grid of the cropped photographs."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
-
-        heading = QLabel("Results")
-        heading.setObjectName("pageHeading")
 
         self._summary = QLabel("No photographs yet.")
         self._summary.setWordWrap(True)
@@ -51,13 +50,14 @@ class ResultsPage(QWidget):
         buttons.addStretch(1)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.addWidget(heading)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self._summary)
         layout.addWidget(self._grid, 1)
         layout.addLayout(buttons)
 
-    def set_photos(self, paths: list[Path], source: str = "") -> None:
+    def set_photos(
+        self, paths: list[Path], source: str = "", skipped: int = 0
+    ) -> None:
         """Show the cropped photographs in the preview grid."""
         self._grid.clear()
         self._folder = str(Path(paths[0]).parent) if paths else ""
@@ -68,13 +68,15 @@ class ResultsPage(QWidget):
             self._grid.addItem(item)
         if paths:
             origin = f" in {Path(source).name}" if source else ""
-            self._summary.setText(f"{len(paths)} photograph(s) detected{origin}.")
+            summary = f"{len(paths)} photograph(s) detected{origin}."
+            if skipped:
+                summary += (
+                    f" {skipped} more left out: they touch the edge of the page "
+                    f"or exceed the limit of {MAX_PHOTOS}. The full scan has them."
+                )
+            self._summary.setText(summary)
         else:
             self._summary.setText("No photographs yet.")
-
-    def set_error(self, message: str) -> None:
-        self._grid.clear()
-        self._summary.setText(message)
 
     def _thumbnail(self, path: Path) -> QPixmap:
         """Load a scaled preview without decoding the full image."""

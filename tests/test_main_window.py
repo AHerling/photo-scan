@@ -2,10 +2,12 @@
 
 The fake knows two scanners: `dev:a` goes up to 1200 dpi, `dev:b` to 600. It
 logs every command line, so the tests check what the scanner would be told.
+A scan is a page with one photograph on it.
 """
 
 import json
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -15,11 +17,13 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import cv2
+import numpy as np
 from PySide6.QtWidgets import QApplication
 
 from scan_gui import config
 from scan_gui.state import AppState
-from scan_gui.ui.main_window import _MODE_PRO, MainWindow
+from scan_gui.ui.main_window import _MODE_PRO, _MODE_SIMPLE, MainWindow
 
 FAKE_SCANIMAGE = '''#!@PYTHON@
 import json, os, sys, time
@@ -47,7 +51,14 @@ elif "-A" in args:
         Left""", flush=True)
     time.sleep(float((here / "delay").read_text()))
 else:
-    Path(args[args.index("-o") + 1]).write_bytes(b"scan")
+    import signal
+    def interrupted(*_):
+        (here / "interrupted").touch()
+        sys.exit(9)
+    signal.signal(signal.SIGINT, interrupted)
+    print("Progress: 1.0%", end="\\r", file=sys.stderr, flush=True)
+    time.sleep(float((here / "delay").read_text()))
+    Path(args[args.index("-o") + 1]).write_bytes((here / "page.tiff").read_bytes())
 '''
 
 
@@ -66,6 +77,9 @@ class MainWindowTest(unittest.TestCase):
         script.chmod(0o755)
         self.set_devices("dev:a", "dev:b")
         self.set_delay(0)
+        page = np.full((800, 1000, 3), 255, dtype=np.uint8)
+        page[100:500, 100:400] = 60
+        cv2.imwrite(str(self.root / "page.tiff"), page)
 
         self.config_path = self.root / "config.json"
         self.config_path.write_text(
@@ -209,6 +223,81 @@ class MainWindowTest(unittest.TestCase):
         self.wait_for(lambda: not self.window._loader.busy)
         self.assertEqual(self.window._options, [])
         self.assertEqual(self.window._state.state, AppState.NO_DEVICE)
+
+    # ---- scans and modes ----
+
+    def finish(self):
+        self.wait_for(lambda: self.window._state.state == AppState.DONE)
+
+    def test_simple_mode_shows_the_photographs(self):
+        self.window.show()
+        simple = self.window._simple_page
+        simple._start_button.click()
+        self.finish()
+        self.assertTrue(simple._results.isVisible())
+        self.assertEqual(simple._results._grid.count(), 1)
+        self.assertTrue((self.scans / "000001.jpg").exists())
+        self.assertTrue(self.window._scan_page._preview_button.isEnabled())
+
+    def test_the_mode_a_scan_started_in_decides_what_happens(self):
+        for start, other, jpgs in (
+            (_MODE_SIMPLE, _MODE_PRO, 1),
+            (_MODE_PRO, _MODE_SIMPLE, 0),
+        ):
+            with self.subTest(start=start):
+                shutil.rmtree(self.scans, ignore_errors=True)
+                self.set_delay(0.2)
+                self.window._mode_combo.setCurrentIndex(start)
+                self.window._start_scan()
+                self.window._mode_combo.setCurrentIndex(other)
+                self.assertEqual(self.window._state.state, AppState.SCANNING)
+                self.finish()
+                self.assertEqual(len(list(self.scans.glob("*.jpg"))), jpgs)
+
+    def test_a_preview_leaves_simple_mode_usable(self):
+        self.window._mode_combo.setCurrentIndex(_MODE_PRO)
+        self.window._start_preview()
+        self.wait_for(lambda: not self.window._scan_job.busy)
+        self.assertTrue(self.window._simple_page._start_button.isEnabled())
+        self.assertEqual(self.window._state.state, AppState.OPTIONS_LOADED)
+
+    def test_cancel_lets_scanimage_stop_the_scanner(self):
+        self.set_delay(30)
+        simple = self.window._simple_page
+        self.assertFalse(simple._cancel_button.isEnabled())
+        simple._start_button.click()
+        self.wait_for(lambda: self.window._scan_job._percent == 1)
+        simple._cancel_button.click()
+        self.wait_for(lambda: not self.window._scan_job.busy)
+        self.assertTrue((self.root / "interrupted").exists())
+        self.assertTrue(simple._start_button.isEnabled())
+        self.assertFalse(simple._cancel_button.isEnabled())
+
+    # ---- settings ----
+
+    def test_the_only_preset_can_be_loaded(self):
+        page = self.window._options_page
+        self.window._on_preset_save("P", {"brightness": "40"})
+        for _ in range(2):  # picking the entry already shown works too
+            page._revert()
+            page._preset_combo.setCurrentIndex(0)
+            page._preset_combo.textActivated.emit("P")
+            self.assertEqual(self.editor("brightness").value(), "40")
+
+    def test_bad_settings_do_not_stop_the_app(self):
+        for settings in (
+            {"raw_dir": "/proc/nope"}, {"raw_dir": 5}, {"presets": [1]},
+            {"presets": {"P": 3}}, [], "x",
+        ):
+            with self.subTest(settings=settings):
+                self.config_path.write_text(json.dumps(settings))
+                MainWindow().close()
+
+    def test_an_unusable_folder_is_reported(self):
+        self.window._on_output_dir_chosen("/proc/nope")
+        self.window._simple_page._start_button.click()
+        self.assertIn("/proc/nope", self.window._simple_page._status.text())
+        self.assertTrue(self.window._simple_page._start_button.isEnabled())
 
 
 if __name__ == "__main__":

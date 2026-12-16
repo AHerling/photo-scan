@@ -84,11 +84,11 @@ jobs:
           version=$(sed -n 's/^Version:[[:space:]]*//p' photo-scan.spec)
           mkdir -p ~/rpmbuild/SOURCES
           tar --exclude=.git --exclude=__pycache__ --exclude='*.pyc' \
-              -czf "~/rpmbuild/SOURCES/photo-scan-${version}.tar.gz" \
+              -czf "$HOME/rpmbuild/SOURCES/photo-scan-${version}.tar.gz" \
               --transform "s,^\./,photo-scan-${version}/," .
 
       - name: Build the source and binary packages
-        run: rpmbuild -ba photo-scan.spec --define "_topdir ~/rpmbuild"
+        run: rpmbuild -ba photo-scan.spec --define "_topdir $HOME/rpmbuild"
 
       - name: List the contents of the binary package
         run: rpm -qlp ~/rpmbuild/RPMS/noarch/photo-scan-*.rpm

@@ -72,10 +72,10 @@ class NextOutputPathTest(unittest.TestCase):
         (self.directory / "000005.jpg").touch()
         self.assertEqual(next_output_path(self.directory), self.directory / "000001.tiff")
 
-    def test_creates_the_directory(self):
+    def test_a_missing_directory_is_not_created(self):
         target = self.directory / "raw"
         self.assertEqual(next_output_path(target), target / "000001.tiff")
-        self.assertTrue(target.is_dir())
+        self.assertFalse(target.exists())
 
 
 class BuildScanCommandTest(unittest.TestCase):

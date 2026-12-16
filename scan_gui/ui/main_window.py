@@ -4,6 +4,7 @@ Pages never call each other directly — they emit signals and the window wires
 them to the backend and the app state machine.
 """
 
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -27,19 +28,26 @@ from scan_gui.backend.area import (
     selection_values,
 )
 from scan_gui.backend.devices import DeviceScanner
-from scan_gui.backend.options import OptionLoader, find_option, option_minimum
+from scan_gui.backend.options import OptionLoader, option_minimum
 from scan_gui.backend.scan import ScanJob, next_number, next_output_path
 from scan_gui.config import DEFAULTS, load_config, save_config
 from scan_gui.models import Device, OptionDescriptor
 from scan_gui.processing.worker import PhotoTask
+from scan_gui.simple_options import (
+    colour_choices,
+    default_resolution,
+    find_option as find_settable_option,
+    is_black_and_white,
+    option_values,
+    resolution_choices,
+)
 from scan_gui.state import AppState, AppStateMachine
 from scan_gui.ui.pages.device_page import DevicePage
 from scan_gui.ui.pages.options_page import OptionsPage
-from scan_gui.ui.pages.results_page import ResultsPage
 from scan_gui.ui.pages.scan_page import ScanPage
 from scan_gui.ui.pages.simple_page import SimplePage
 
-_NAV_ITEMS = ("Scanner", "Options", "Scan", "Results")
+_NAV_ITEMS = ("Scanner", "Options", "Scan")
 
 # The two ways the app can look: the everyday view and the full one.
 _MODE_SIMPLE = 0
@@ -52,7 +60,7 @@ _NAV_BY_STATE = {
     AppState.OPTIONS_LOADED: {"Scanner", "Options", "Scan"},
     AppState.SCANNING: {"Scanner", "Options", "Scan"},
     AppState.PROCESSING: {"Scanner", "Options", "Scan"},
-    AppState.DONE: {"Scanner", "Options", "Scan", "Results"},
+    AppState.DONE: {"Scanner", "Options", "Scan"},
     AppState.ERROR: {"Scanner", "Options"},
 }
 
@@ -73,8 +81,8 @@ class MainWindow(QMainWindow):
         self._device: Device | None = None
         self._devices: list[Device] = []
         self._options: list[OptionDescriptor] = []
-        self._option_values: dict[str, str] = {}
         self._previewing = False
+        self._detect_photos = False  # decided when the scan starts
         self._preview_dir = Path(tempfile.mkdtemp(prefix="scan-gui-preview-"))
 
         # --- layout: header + one of the two modes ---
@@ -84,7 +92,7 @@ class MainWindow(QMainWindow):
         self._mode_combo.setToolTip("Simple mode is the everyday view")
         self._mode_combo.currentIndexChanged.connect(self._on_mode_changed)
 
-        title = QLabel("Scan GUI")
+        title = QLabel("Photo Scan")
         title.setObjectName("appTitle")
 
         header = QWidget()
@@ -107,12 +115,10 @@ class MainWindow(QMainWindow):
         self._device_page = DevicePage()
         self._options_page = OptionsPage()
         self._scan_page = ScanPage()
-        self._results_page = ResultsPage()
         for page in (
             self._device_page,
             self._options_page,
             self._scan_page,
-            self._results_page,
         ):
             self._pages.addWidget(page)
         self._nav.currentRowChanged.connect(self._pages.setCurrentIndex)
@@ -156,13 +162,12 @@ class MainWindow(QMainWindow):
         self._loader.load_started.connect(lambda: self._options_page.set_busy(True))
         self._loader.load_finished.connect(self._on_options_loaded)
         self._loader.load_failed.connect(self._on_options_failed)
-        self._options_page.options_applied.connect(self._on_options_applied)
         self._options_page.preset_save_requested.connect(self._on_preset_save)
         self._options_page.preset_delete_requested.connect(self._on_preset_delete)
         self._options_page.set_presets(self._config.get("presets", {}))
 
         self._scan_page.set_output_dir(self._raw_dir())
-        self._scan_page.set_output_path(next_output_path(Path(self._raw_dir())))
+        self._show_next_file()
 
         self._scan_page.start_requested.connect(self._start_scan)
         self._scan_page.cancel_requested.connect(self._scan_job.cancel)
@@ -178,6 +183,7 @@ class MainWindow(QMainWindow):
 
         self._simple_page.printer_selected.connect(self._on_simple_printer_selected)
         self._simple_page.scan_requested.connect(self._start_scan)
+        self._simple_page.cancel_requested.connect(self._scan_job.cancel)
         self._simple_page.folder_requested.connect(self._on_output_dir_chosen)
         self._simple_page.settings_changed.connect(self._on_simple_settings_changed)
         self._simple_page.set_output_dir(self._raw_dir())
@@ -213,8 +219,8 @@ class MainWindow(QMainWindow):
         if not devices:
             self.statusBar().showMessage("No scanners found.")
             self._simple_page.set_status(
-                "No scanners found. Check USB/network, permissions (scanner,lp), "
-                "and avahi for AirScan. Press Refresh in the Scanner page."
+                "No scanners found. Check the USB or network connection, and "
+                "Avahi for network scanners. Press Refresh in the Scanner page."
             )
 
     def _on_refresh_failed(self, message: str) -> None:
@@ -235,7 +241,6 @@ class MainWindow(QMainWindow):
         self._simple_page.set_selected_device(device.name if device else None)
         self._simple_page.clear_options()
         self._options = []
-        self._option_values = {}
         if device is None:
             self._loader.cancel()
             self._state.transition(AppState.NO_DEVICE)
@@ -248,7 +253,7 @@ class MainWindow(QMainWindow):
             self._options_page.load_requested.emit(device.name)
         if remember:
             self._config["last_device"] = device.name if device else None
-            save_config(self._config)
+            self._save_config()
 
     def _on_simple_printer_selected(self, name: str) -> None:
         """The scanner was picked in the simple mode."""
@@ -278,15 +283,17 @@ class MainWindow(QMainWindow):
         self._simple_page.set_options_failed(f"Could not read options: {message}")
         self.statusBar().showMessage(f"Could not read options: {message}")
 
-    def _on_options_applied(self, values: dict) -> None:
-        self._option_values = dict(values)
-        self.statusBar().showMessage(f"Applied {len(values)} option(s).")
+    def _save_config(self) -> None:
+        try:
+            save_config(self._config)
+        except OSError as exc:
+            self.statusBar().showMessage(f"Could not save the settings: {exc}")
 
     def _on_preset_save(self, name: str, values: dict) -> None:
         presets = dict(self._config.get("presets", {}))
         presets[name] = dict(values)
         self._config["presets"] = presets
-        save_config(self._config)
+        self._save_config()
         self._options_page.set_presets(presets)
         self.statusBar().showMessage(f"Preset '{name}' saved.")
 
@@ -294,7 +301,7 @@ class MainWindow(QMainWindow):
         presets = dict(self._config.get("presets", {}))
         presets.pop(name, None)
         self._config["presets"] = presets
-        save_config(self._config)
+        self._save_config()
         self._options_page.set_presets(presets)
         self.statusBar().showMessage(f"Preset '{name}' deleted.")
 
@@ -308,53 +315,56 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Select a scanner first.")
             self._simple_page.set_status("Choose a scanner first.")
             return
-        output = next_output_path(Path(self._raw_dir()))
-        if self._modes.currentIndex() == _MODE_SIMPLE:
+        simple = self._modes.currentIndex() == _MODE_SIMPLE
+        try:
+            output = next_output_path(Path(self._raw_dir()))
+        except OSError as exc:
+            self._on_scan_failed(f"Cannot read the folder {self._raw_dir()}: {exc.strerror}")
+            return
+        if simple:
             # Simple mode only passes colour and resolution; leave all other
             # options at the scanner defaults to avoid backend-specific values
             # like "auto" being rejected.
             values = dict(self._simple_page.current_values())
+            self._simple_page.clear_photos()
         else:
-            values = dict(self._options_page.current_values())
-            # In pro mode, only explicitly set options are passed.
-            # Ensure DPI/resolution and colour/depth use highest allowed if not set.
-            if "resolution" not in values or not values.get("resolution"):
-                res = find_option(self._options, "resolution")
-                if res is not None:
-                    from scan_gui.simple_options import option_values
-
-                    vals = option_values(res)
-                    if vals:
-                        ordered = sorted(vals, key=lambda x: int(x) if str(x).isdigit() else 0, reverse=True)
-                        values["resolution"] = str(ordered[0])
-            if "mode" not in values or not values.get("mode"):
-                mode = find_option(self._options, "mode")
-                if mode is not None:
-                    from scan_gui.simple_options import _MODE_LABELS, _normalise, option_values
-
-                    vals = option_values(mode)
-                    if vals:
-                        def _r(v):
-                            return _MODE_LABELS.get(_normalise(v), (v, 3))[1]
-                        vals_sorted = sorted(vals, key=_r)
-                        values["mode"] = str(vals_sorted[0])
-            if "bit-depth" not in values or not values.get("bit-depth"):
-                depth = find_option(self._options, "bit-depth")
-                if depth is not None:
-                    from scan_gui.simple_options import option_values
-
-                    vals = option_values(depth)
-                    if vals:
-                        ordered = sorted(vals, key=lambda x: int(x) if str(x).isdigit() else 0, reverse=True)
-                        if ordered:
-                            values["bit-depth"] = str(ordered[0])
+            values = self._with_defaults(self._options_page.current_values())
             selection = self._scan_page.selection()
             if selection is not None:
                 values.update(self._selection_values(selection))
+        self._detect_photos = simple
         self._scan_page.set_output_path(output)
         self._scan_page.clear_log()
         self._previewing = False
         self._scan_job.start(self._device.name, self._options, values, output)
+
+    def _with_defaults(self, values: dict[str, str]) -> dict[str, str]:
+        """Pro mode: use colour and a high resolution where nothing is set."""
+        values = dict(values)
+        if not values.get("resolution"):
+            resolution = default_resolution(resolution_choices(self._options))
+            if resolution:
+                values["resolution"] = resolution
+        if not values.get("mode") and find_settable_option(self._options, "mode"):
+            modes = colour_choices(self._options)
+            if modes:
+                values["mode"] = modes[0].value
+        # Black and white has no depth to set; scanners refuse it there.
+        if not values.get("bit-depth") and not is_black_and_white(values.get("mode", "")):
+            depth = find_settable_option(self._options, "bit-depth")
+            depths = [v for v in option_values(depth) if v.isdigit()] if depth else []
+            if depths:
+                values["bit-depth"] = max(depths, key=int)
+        return values
+
+    def _show_next_file(self) -> None:
+        """Show where the next scan goes, as far as the folder can be read."""
+        folder = Path(self._raw_dir())
+        try:
+            path = next_output_path(folder)
+        except OSError:
+            path = folder / "000001.tiff"
+        self._scan_page.set_output_path(path)
 
     def _selection_values(self, selection):
         area = find_area_options(self._options)
@@ -384,7 +394,7 @@ class MainWindow(QMainWindow):
     def _preview_values(self) -> dict[str, str]:
         """The lowest resolution and the whole bed, for the preview."""
         values = dict(self._options_page.current_values())
-        resolution = find_option(self._options, "resolution")
+        resolution = find_settable_option(self._options, "resolution")
         if resolution is not None:
             lowest = option_minimum(resolution)
             if lowest:
@@ -393,14 +403,15 @@ class MainWindow(QMainWindow):
         return values
 
     def _show_preview(self, path: Path) -> None:
+        self._scan_page.set_busy(False)
+        self._simple_page.set_busy(False)
+        self._simple_page.set_status("Ready to scan.")
+        self._state.transition(AppState.OPTIONS_LOADED)
         image = QImage(str(path))
         if image.isNull():
-            self._scan_page.set_busy(False)
             self.statusBar().showMessage("Could not read the preview image.")
             return
-        self._scan_page.set_busy(False)
         self._scan_page.set_preview(image)
-        self._state.transition(AppState.OPTIONS_LOADED)
         self.statusBar().showMessage("Preview ready — drag over it to pick an area.")
 
     def _on_simple_settings_changed(self, values: dict) -> None:
@@ -409,12 +420,11 @@ class MainWindow(QMainWindow):
             self._options_page.set_value(name, value)
 
     def _on_output_dir_chosen(self, path: str) -> None:
-        # The save location is remembered for both the TIFFs and the photographs.
+        # Both the TIFFs and the photographs are saved here.
         self._config["raw_dir"] = path
-        self._config["photo_dir"] = path
-        save_config(self._config)
+        self._save_config()
         self._scan_page.set_output_dir(path)
-        self._scan_page.set_output_path(next_output_path(Path(path)))
+        self._show_next_file()
         self._simple_page.set_output_dir(path)
         self.statusBar().showMessage(f"Scans will be saved to {path}")
 
@@ -436,7 +446,7 @@ class MainWindow(QMainWindow):
             self._show_preview(Path(path))
             return
         # Pro mode: the TIFF is the result, no photo recognition.
-        if self._modes.currentIndex() == _MODE_PRO:
+        if not self._detect_photos:
             self._scan_page.set_busy(False)
             self._scan_page.set_processing(False)
             self._scan_page.set_progress(100)
@@ -447,6 +457,7 @@ class MainWindow(QMainWindow):
             self._simple_page.set_status(f"Scan saved to {path}")
             return
         self._scan_page.set_processing(True)
+        self._simple_page.set_processing()
         self._scan_page.set_progress(100)
         self._simple_page.set_progress(100)
         self._simple_page.set_status("Looking for photographs…")
@@ -461,13 +472,12 @@ class MainWindow(QMainWindow):
         task.signals.failed.connect(self._on_photos_failed)
         self._pool.start(task)
 
-    def _on_photos_found(self, paths: list) -> None:
+    def _on_photos_found(self, paths: list, skipped: int) -> None:
         self._scan_page.set_processing(False)
         self._simple_page.set_busy(False)
         source = self._scan_page.output_path()
-        self._results_page.set_photos(paths, str(source) if source else "")
+        self._simple_page.show_photos(paths, str(source) if source else "", skipped)
         self._state.transition(AppState.DONE)
-        self._nav.setCurrentRow(3)
         folder = str(Path(paths[0]).parent) if paths else self._raw_dir()
         self._simple_page.set_status(
             f"{len(paths)} photograph(s) saved in {folder}."
@@ -477,7 +487,6 @@ class MainWindow(QMainWindow):
     def _on_photos_failed(self, message: str) -> None:
         self._scan_page.set_processing(False)
         self._simple_page.set_busy(False)
-        self._results_page.set_error(message)
         self._state.transition(AppState.DONE)
         self._simple_page.set_status(f"Photo detection: {message}")
         self.statusBar().showMessage(f"Photo detection: {message}")
@@ -511,23 +520,14 @@ class MainWindow(QMainWindow):
         self._modes.setCurrentIndex(index)
         if index == _MODE_PRO:
             self._nav.setCurrentRow(0)
-            # Pro mode does not run photo recognition; the Results page is not used.
-            self._refresh_nav()
-        else:
-            self._refresh_nav()
         self.statusBar().showMessage(
             "Simple mode" if index == _MODE_SIMPLE else "Pro Mode"
         )
-
-    def _refresh_nav(self) -> None:
-        self._on_state_changed(self._state.state, self._state.state)
 
     # ---- state machine ----
 
     def _on_state_changed(self, _old, new_state) -> None:
         allowed = set(_NAV_BY_STATE.get(new_state, {"Scanner"}))
-        if self._modes.currentIndex() == _MODE_PRO:
-            allowed.discard("Results")
         for row, label in enumerate(_NAV_ITEMS):
             item = self._nav.item(row)
             flags = item.flags()
@@ -544,8 +544,5 @@ class MainWindow(QMainWindow):
         self._scanner.stop()
         self._loader.stop()
         self._scan_job.stop()
-        import shutil
-
-        if hasattr(self, "_preview_dir"):
-            shutil.rmtree(self._preview_dir, ignore_errors=True)
+        shutil.rmtree(self._preview_dir, ignore_errors=True)
         super().closeEvent(event)

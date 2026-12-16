@@ -26,8 +26,7 @@
       <li>Save to the folder you choose, with automatic file numbering</li>
     </ul>
     <p>
-      USB scanners need the scanner and lp groups, network scanners need the
-      Avahi daemon running. Photo Scan has no command line interface; it is
+      Network scanners need the Avahi daemon running. Photo Scan has no command line interface; it is
       driven entirely through its windows.
     </p>
   </description>
@@ -84,6 +83,17 @@
   </screenshots>
 
   <releases>
+    <release version="0.2.1" date="2026-12-16">
+      <description>
+        <p>Bug fixes:</p>
+        <ul>
+          <li>Options changed in Pro mode reach the scanner</li>
+          <li>Refreshing the list or switching scanners keeps the right scanner and options</li>
+          <li>Simple mode shows the photographs it found and can cancel a scan</li>
+          <li>A missing output folder no longer stops the application from starting</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-10-21">
       <description>
         <p>First public release.</p>

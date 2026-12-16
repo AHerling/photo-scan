@@ -112,6 +112,12 @@ class ParseRobustnessTest(unittest.TestCase):
         options = parse_options(output)
         self.assertEqual([option.name for option in options], ["mode"])
 
+    def test_a_range_that_allows_auto_is_still_a_range(self):
+        output = "    --resolution auto|75..1200dpi (in steps of 1) [75]\n"
+        resolution = parse_options(output)[0]
+        self.assertEqual(resolution.constraint, (OptionConstraint.RANGE, 75.0, 1200.0, 1.0))
+        self.assertEqual(resolution.unit, "dpi")
+
     def test_group_headers_are_ignored(self):
         output = "  Scan Mode:\n    --mode Color [Color]\n        Pick a mode\n"
         options = parse_options(output)

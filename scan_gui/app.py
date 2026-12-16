@@ -37,9 +37,7 @@ def _check_scanimage() -> bool:
         "The 'scanimage' tool was not found.\n\n"
         "Install SANE on your system:\n\n"
         "sudo dnf install sane-backends sane-airscan avahi\n\n"
-        "You may also need to add your user to the scanner and lp groups:\n\n"
-        "sudo usermod -aG scanner,lp $USER\n\n"
-        "Log out and back in for group changes to take effect.",
+        "Then start Photo Scan again.",
     )
     return False
 
@@ -51,7 +49,7 @@ def main() -> int:
     app.setApplicationName("Photo Scan")
     app.setApplicationDisplayName("Photo Scan")
     app.setOrganizationName("Photo Scan")
-    app.setDesktopFileName("org.photo.scan")
+    app.setDesktopFileName("io.github.AHerling.photo-scan")
     app.setStyle("Fusion")
     app.setStyleSheet(_STYLE_SHEET)
 

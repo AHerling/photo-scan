@@ -70,8 +70,7 @@ class DevicePage(QWidget):
         else:
             self._status.setText(
                 "No scanners found.\n\n"
-                "USB: connect the scanner, add your user to scanner/lp groups "
-                "(log out and back in).\n\n"
+                "USB: connect the scanner and switch it on.\n\n"
                 "Network/WiFi (AirScan/eSCL): install sane-airscan and avahi, "
                 "start avahi-daemon, ensure same network.\n\n"
                 "Press Refresh to try again."
