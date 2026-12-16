@@ -455,6 +455,7 @@ class MainWindow(QMainWindow):
             self._state.transition(AppState.DONE)
             self.statusBar().showMessage(f"Scan saved to {path}")
             self._simple_page.set_status(f"Scan saved to {path}")
+            self._show_next_file()
             return
         self._scan_page.set_processing(True)
         self._simple_page.set_processing()
@@ -477,6 +478,7 @@ class MainWindow(QMainWindow):
         self._simple_page.set_busy(False)
         source = self._scan_page.output_path()
         self._simple_page.show_photos(paths, str(source) if source else "", skipped)
+        self._show_next_file()
         self._state.transition(AppState.DONE)
         folder = str(Path(paths[0]).parent) if paths else self._raw_dir()
         self._simple_page.set_status(
@@ -490,6 +492,7 @@ class MainWindow(QMainWindow):
         self._state.transition(AppState.DONE)
         self._simple_page.set_status(f"Photo detection: {message}")
         self.statusBar().showMessage(f"Photo detection: {message}")
+        self._show_next_file()
 
     def _on_scan_failed(self, message: str) -> None:
         if self._previewing:

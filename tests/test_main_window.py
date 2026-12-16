@@ -254,6 +254,21 @@ class MainWindowTest(unittest.TestCase):
                 self.finish()
                 self.assertEqual(len(list(self.scans.glob("*.jpg"))), jpgs)
 
+    def test_the_next_file_is_shown_after_a_scan(self):
+        for number, mode in enumerate((_MODE_SIMPLE, _MODE_PRO), start=1):
+            with self.subTest(mode=mode):
+                self.window._mode_combo.setCurrentIndex(mode)
+                self.window._start_scan()
+                self.finish()
+                self.assertTrue((self.scans / f"{number:06d}.tiff").exists())
+                self.assertIn(
+                    f"{number + 1:06d}.tiff",
+                    self.window._scan_page._output_label.text(),
+                )
+        self.assertIn(
+            "000001.tiff", self.window._simple_page._results._summary.text()
+        )
+
     def test_a_preview_leaves_simple_mode_usable(self):
         self.window._mode_combo.setCurrentIndex(_MODE_PRO)
         self.window._start_preview()

@@ -28,6 +28,7 @@ and the project uses [semantic versioning](https://semver.org/).
   inactive are never set on the user's behalf.
 - Photographs turned by 45 degrees are cropped correctly, and photographs side
   by side are numbered left to right even when they do not line up.
+- Pro mode shows the name of the next file after a scan, not the last one.
 - The window is tied to its desktop entry again, so it gets its icon on
   Wayland, and the header shows the application's name.
 - The RPM requires `qt6-qtimageformats`, without which previews cannot be read.
