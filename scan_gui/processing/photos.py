@@ -39,15 +39,35 @@ class PhotoBox:
     area: float
 
 
+@dataclass(frozen=True)
+class PhotoResult:
+    """The files written for one scan, and how many candidates were left out."""
+
+    paths: list[Path]
+    skipped: int = 0
+
+
 def find_photo_boxes(
     image: np.ndarray,
     max_photos: int = MAX_PHOTOS,
     dark_threshold: int = DARK_THRESHOLD,
 ) -> list[PhotoBox]:
-    """Find the photographs on a scanned page.
+    """Find the photographs on a scanned page, in reading order.
 
-    Returns the boxes ordered top to bottom, left to right. Raises
-    DetectionError when the page holds no usable photograph.
+    Raises DetectionError when the page holds no usable photograph.
+    """
+    return detect_photos(image, max_photos, dark_threshold)[0]
+
+
+def detect_photos(
+    image: np.ndarray,
+    max_photos: int = MAX_PHOTOS,
+    dark_threshold: int = DARK_THRESHOLD,
+) -> tuple[list[PhotoBox], int]:
+    """Like find_photo_boxes(), but also counts what was left out.
+
+    That is everything photo-shaped that touches the edge of the page or
+    exceeds `max_photos`.
     """
     height, width = image.shape[:2]
     scale = min(1.0, MAX_WORK_WIDTH / float(width))
@@ -70,7 +90,8 @@ def find_photo_boxes(
 
     page_area = work.shape[0] * work.shape[1]
     border = max(8, int(min(work.shape[:2]) * 0.01))
-    candidates: list[tuple[float, tuple, np.ndarray]] = []
+    candidates: list[tuple[float, np.ndarray]] = []
+    skipped = 0
 
     for contour in contours:
         area = cv2.contourArea(contour)
@@ -93,22 +114,26 @@ def find_photo_boxes(
             or x_max >= work.shape[1] - border
             or y_max >= work.shape[0] - border
         ):
+            skipped += 1
             continue
-        candidates.append((area, rect[0], box))
+        candidates.append((area, box))
 
     if not candidates:
-        raise DetectionError("No photographs were detected.")
+        message = "No photographs were detected."
+        if skipped:
+            message += (
+                f" {skipped} touched the edge of the page; move them inwards."
+            )
+        raise DetectionError(message)
 
     # Keep the biggest ones, then number them in reading order.
     candidates.sort(key=lambda candidate: candidate[0], reverse=True)
-    candidates = candidates[:max_photos]
-    candidates.sort(key=lambda candidate: (candidate[1][1], candidate[1][0]))
-
-    boxes = []
-    for area, _center, box in candidates:
-        corners = box / scale if scale != 1 else box
-        boxes.append(PhotoBox(corners=_order_points(corners), area=area))
-    return boxes
+    skipped += len(candidates[max_photos:])
+    boxes = [
+        PhotoBox(corners=_order_points(box / scale), area=area)
+        for area, box in candidates[:max_photos]
+    ]
+    return _reading_order(boxes), skipped
 
 
 def crop_photo(image: np.ndarray, corners: np.ndarray) -> np.ndarray:
@@ -157,9 +182,9 @@ def process_image(
     output_dir: Path,
     start_number: int = 1,
     max_photos: int = MAX_PHOTOS,
-) -> list[Path]:
+) -> PhotoResult:
     """Detect the photographs on an image and write them as numbered JPGs."""
-    boxes = find_photo_boxes(image, max_photos=max_photos)
+    boxes, skipped = detect_photos(image, max_photos=max_photos)
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -170,7 +195,7 @@ def process_image(
         if not cv2.imwrite(str(output), crop, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY]):
             raise DetectionError(f"Failed to write {output}")
         written.append(output)
-    return written
+    return PhotoResult(written, skipped)
 
 
 def process_scan(
@@ -178,7 +203,7 @@ def process_scan(
     output_dir: Path,
     start_number: int = 1,
     max_photos: int = MAX_PHOTOS,
-) -> list[Path]:
+) -> PhotoResult:
     """Detect and crop the photographs of a scanned TIFF."""
     image = cv2.imread(str(scan_path), cv2.IMREAD_COLOR)
     if image is None:
@@ -186,17 +211,30 @@ def process_scan(
     return process_image(image, output_dir, start_number, max_photos)
 
 
+def _reading_order(boxes: list[PhotoBox]) -> list[PhotoBox]:
+    """Sort into rows from top to bottom, each row from left to right.
+
+    A box belongs to a row when its centre lies within the height of the
+    row's first box, so photographs laid side by side need not line up.
+    """
+    rows: list[list[PhotoBox]] = []
+    for box in sorted(boxes, key=lambda box: float(box.corners[:, 1].mean())):
+        if rows and box.corners[:, 1].mean() < rows[-1][0].corners[:, 1].max():
+            rows[-1].append(box)
+        else:
+            rows.append([box])
+    return [
+        box
+        for row in rows
+        for box in sorted(row, key=lambda box: float(box.corners[:, 0].mean()))
+    ]
+
+
 def _order_points(points: np.ndarray) -> np.ndarray:
     """Sort four points as top-left, top-right, bottom-right, bottom-left."""
     points = np.array(points, dtype=np.float32)
-    sums = points.sum(axis=1)
-    diffs = np.diff(points, axis=1).reshape(-1)
-    return np.array(
-        [
-            points[np.argmin(sums)],
-            points[np.argmin(diffs)],
-            points[np.argmax(sums)],
-            points[np.argmax(diffs)],
-        ],
-        dtype=np.float32,
-    )
+    # Walk clockwise around the centre, starting at the top-left corner. At
+    # 45 degrees two corners are equally top-left; either is a valid start.
+    offsets = points - points.mean(axis=0)
+    points = points[np.argsort(np.arctan2(offsets[:, 1], offsets[:, 0]))]
+    return np.roll(points, -int(np.argmin(points.sum(axis=1))), axis=0)

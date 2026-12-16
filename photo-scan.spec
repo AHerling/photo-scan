@@ -1,7 +1,7 @@
 %global forgeurl https://github.com/AHerling/photo-scan
 
 Name:           photo-scan
-Version:        0.2.0
+Version:        0.2.1
 Release:        1%{?dist}
 Summary:        Desktop app for SANE scanners with photo detection and cropping
 
@@ -21,6 +21,8 @@ BuildRequires:  desktop-file-utils
 
 Requires:       python3 >= 3.12
 Requires:       python3-pyside6
+# Qt reads the TIFF of the preview through this plugin.
+Requires:       qt6-qtimageformats
 Requires:       python3-opencv
 Requires:       python3-numpy
 Requires:       sane-backends
@@ -40,8 +42,7 @@ on the scanner bed.
   scan.
 * Automatic file numbering in the folder you choose.
 
-USB scanners need the scanner and lp groups; network scanners need the Avahi
-daemon running.
+Network scanners need the Avahi daemon running.
 
 %prep
 %autosetup -n %{name}-%{version}
@@ -79,5 +80,9 @@ done
 %{_datadir}/icons/hicolor/*/apps/io.github.AHerling.photo-scan.*
 
 %changelog
+* Wed Dec 16 2026 Photo Scan Contributors <noreply@github.com> - 0.2.1-1
+- Update to 0.2.1.
+- Require qt6-qtimageformats for the scan preview.
+
 * Wed Oct 21 2026 Photo Scan Contributors <noreply@github.com> - 0.2.0-1
 - Initial Fedora package.

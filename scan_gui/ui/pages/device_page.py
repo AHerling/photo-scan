@@ -52,12 +52,17 @@ class DevicePage(QWidget):
             self._status.setText("Scanning for scanners…")
 
     def set_devices(self, devices: list[Device]) -> None:
+        """Replace the list. Nothing is selected and nothing is emitted."""
         self._devices = list(devices)
+        # Clearing moves the selection from row to row, which must not be
+        # mistaken for the user picking another scanner.
+        self._list.blockSignals(True)
         self._list.clear()
         for device in self._devices:
             item = QListWidgetItem(device.description, self._list)
             item.setToolTip(device.name)
             item.setData(Qt.ItemDataRole.UserRole, device)
+        self._list.blockSignals(False)
         if self._devices:
             self._status.setText(
                 f"Found {len(self._devices)} scanner(s). Select one to continue."
@@ -65,15 +70,14 @@ class DevicePage(QWidget):
         else:
             self._status.setText(
                 "No scanners found.\n\n"
-                "USB: connect the scanner, add your user to scanner/lp groups "
-                "(log out and back in).\n\n"
+                "USB: connect the scanner and switch it on.\n\n"
                 "Network/WiFi (AirScan/eSCL): install sane-airscan and avahi, "
                 "start avahi-daemon, ensure same network.\n\n"
                 "Press Refresh to try again."
             )
 
     def set_error(self, message: str) -> None:
-        self._list.clear()
+        """Show a message; the scanners already listed stay usable."""
         self._status.setText(message)
 
     def select_device_named(self, name: str | None) -> None:
@@ -85,6 +89,13 @@ class DevicePage(QWidget):
             if device.name == name:
                 self._list.setCurrentRow(row)
                 return
+
+    def show_device(self, name: str | None) -> None:
+        """Highlight the scanner in use without emitting anything."""
+        self._list.blockSignals(True)
+        self._list.setCurrentRow(-1)
+        self.select_device_named(name)
+        self._list.blockSignals(False)
 
     def selected_device(self) -> Device | None:
         item = self._list.currentItem()

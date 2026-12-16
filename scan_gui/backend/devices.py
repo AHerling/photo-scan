@@ -94,9 +94,8 @@ class DeviceScanner(QObject):
             "- Ensure the scanner and computer are on the same network\n"
             "- Check firewall settings\n\n"
             "For USB scanners:\n"
-            "- Add your user to scanner/lp groups: "
-            "sudo usermod -aG scanner,lp $USER (log out and back in)\n"
-            "- Check the USB connection and try Refresh."
+            "- Check the USB connection and try Refresh\n"
+            "- Unplug the scanner and plug it in again"
         )
 
     def _on_finished(self, exit_code: int, _status) -> None:
@@ -110,7 +109,7 @@ class DeviceScanner(QObject):
             self.refresh_failed.emit(
                 f"{message}\n\n"
                 "Tips:\n"
-                "- USB: add your user to scanner,lp groups and check permissions\n"
+                "- USB: check the connection, or unplug the scanner and plug it in again\n"
                 "- Network/AirScan: install sane-airscan and avahi, "
                 "run avahi-daemon, and ensure same network"
             )

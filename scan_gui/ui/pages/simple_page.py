@@ -1,6 +1,7 @@
 """The simple mode: the everyday view.
 
-Five rows — scanner, colour, resolution, output folder and the start button.
+Scanner, colour, resolution, output folder and the start button, with the
+photographs found in the last scan below them.
 Everything stays greyed out until the information it needs is there: the
 scanner list takes a few seconds to arrive, and the colour and resolution
 lists depend on the scanner that was picked.
@@ -22,16 +23,23 @@ from PySide6.QtWidgets import (
 )
 
 from scan_gui.models import Device, OptionDescriptor
-from scan_gui.simple_options import SimpleChoice, colour_choices, resolution_choices
+from scan_gui.simple_options import (
+    SimpleChoice,
+    colour_choices,
+    default_resolution,
+    resolution_choices,
+)
+from scan_gui.ui.widgets.results_view import ResultsView
 
 _PLACEHOLDER = "— choose a scanner —"
 
 
 class SimplePage(QWidget):
-    """Scanner, colour, resolution, folder, start — nothing else."""
+    """Scanner, colour, resolution, folder, start, and what came out."""
 
     printer_selected = Signal(str)  # device name
     scan_requested = Signal()
+    cancel_requested = Signal()
     folder_requested = Signal(str)  # chosen folder
     settings_changed = Signal(dict)  # {option name: value}
 
@@ -60,6 +68,10 @@ class SimplePage(QWidget):
         self._start_button = QPushButton("Start scan")
         self._start_button.clicked.connect(self.scan_requested)
 
+        self._cancel_button = QPushButton("Cancel")
+        self._cancel_button.clicked.connect(self.cancel_requested)
+        self._cancel_button.setEnabled(False)
+
         self._progress = QProgressBar()
         self._progress.setRange(0, 100)
         self._progress.setVisible(False)
@@ -83,7 +95,11 @@ class SimplePage(QWidget):
 
         buttons = QHBoxLayout()
         buttons.addStretch(1)
+        buttons.addWidget(self._cancel_button)
         buttons.addWidget(self._start_button)
+
+        self._results = ResultsView()
+        self._results.setVisible(False)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 24, 24, 24)
@@ -93,6 +109,7 @@ class SimplePage(QWidget):
         layout.addLayout(buttons)
         layout.addWidget(self._progress)
         layout.addWidget(self._status)
+        layout.addWidget(self._results, 100)
         layout.addStretch(1)
 
         self._devices: list[Device] = []
@@ -136,21 +153,33 @@ class SimplePage(QWidget):
         """Fill the colour and resolution drop-downs from the scanner."""
         self._options_loaded = True
         self._fill(self._colour, colour_choices(options), "colour")
-        self._fill(self._resolution, resolution_choices(options), "resolution")
+        resolutions = resolution_choices(options)
+        self._fill(self._resolution, resolutions, "resolution")
+        self._resolution.blockSignals(True)
+        self._resolution.setCurrentIndex(
+            self._resolution.findData(default_resolution(resolutions))
+        )
+        self._resolution.blockSignals(False)
         self._update_enabled()
         # Let the full form know what the simple mode settled on.
         self.settings_changed.emit(self.current_values())
 
-    def set_options_failed(self, message: str) -> None:
+    def clear_options(self) -> None:
+        """Forget the previous scanner's options; Start is off until new ones."""
         self._options_loaded = False
         self._colour_option = ""
         self._resolution_option = ""
-        self._colour.clear()
-        self._resolution.clear()
+        for combo in (self._colour, self._resolution):
+            combo.blockSignals(True)
+            combo.clear()
+            combo.blockSignals(False)
+        self._update_enabled()
+
+    def set_options_failed(self, message: str) -> None:
+        self.clear_options()
         self._form.setRowVisible(self._colour_row, False)
         self._form.setRowVisible(self._resolution_row, False)
         self.set_status(message)
-        self._update_enabled()
 
     def set_status(self, text: str) -> None:
         self._status.setText(text)
@@ -162,10 +191,22 @@ class SimplePage(QWidget):
     def set_busy(self, busy: bool) -> None:
         """While a scan runs the controls are locked and the bar shows up."""
         self._busy = busy
+        self._cancel_button.setEnabled(busy)
         self._progress.setVisible(busy)
         if busy:
             self._progress.setValue(0)
         self._update_enabled()
+
+    def set_processing(self) -> None:
+        """The scan is done and being searched; too late to cancel it."""
+        self._cancel_button.setEnabled(False)
+
+    def show_photos(self, paths: list, source: str, skipped: int) -> None:
+        self._results.set_photos(paths, source, skipped)
+        self._results.setVisible(True)
+
+    def clear_photos(self) -> None:
+        self._results.setVisible(False)
 
     def set_progress(self, percent: int) -> None:
         self._progress.setValue(percent)

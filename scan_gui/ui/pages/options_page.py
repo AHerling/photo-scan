@@ -2,7 +2,7 @@
 
 Renders an editable form generated from the selected device's SANE option
 descriptors (via backend/options.py + ui/widgets/option_widgets.py), with
-Apply and preset actions. The page is dumb: it emits signals and shows data.
+preset actions. A scan uses whatever the form shows. The page is dumb: it emits signals and shows data.
 """
 
 from PySide6.QtCore import Qt, Signal
@@ -20,14 +20,19 @@ from PySide6.QtWidgets import (
 )
 
 from scan_gui.models import Device, OptionDescriptor
+from scan_gui.simple_options import DEFAULT_RESOLUTION
 from scan_gui.ui.widgets.option_widgets import OptionWidget, create_option_widget
+
+_UNSET_HINT = (
+    "Options shown as \"--\" are left to the scanner, except that colour and "
+    f"the highest resolution up to {DEFAULT_RESOLUTION} dpi are used."
+)
 
 
 class OptionsPage(QWidget):
     """Option form for the selected device."""
 
     load_requested = Signal(str)               # device name
-    options_applied = Signal(dict)             # {option name: value}
     preset_save_requested = Signal(str, dict)  # name, values
     preset_delete_requested = Signal(str)       # name
 
@@ -47,7 +52,9 @@ class OptionsPage(QWidget):
 
         self._preset_combo = QComboBox()
         self._preset_combo.setMinimumWidth(180)
-        self._preset_combo.currentTextChanged.connect(self._on_preset_selected)
+        self._preset_combo.setPlaceholderText("Choose a preset…")
+        # textActivated also fires when the entry already shown is picked again.
+        self._preset_combo.textActivated.connect(self._on_preset_selected)
         self._save_preset_button = QPushButton("Save as…")
         self._save_preset_button.clicked.connect(self._save_preset)
         self._delete_preset_button = QPushButton("Delete")
@@ -75,15 +82,13 @@ class OptionsPage(QWidget):
         self._advanced_box.setChecked(False)
         self._advanced_form = QFormLayout(self._advanced_box)
 
-        self._apply_button = QPushButton("Apply")
-        self._apply_button.clicked.connect(self._apply)
         self._revert_button = QPushButton("Revert")
+        self._revert_button.setToolTip("Clear every option")
         self._revert_button.clicked.connect(self._revert)
 
         buttons = QHBoxLayout()
         buttons.addWidget(self._revert_button)
         buttons.addStretch(1)
-        buttons.addWidget(self._apply_button)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 16, 16)
@@ -101,17 +106,18 @@ class OptionsPage(QWidget):
 
     def set_device(self, device: Device | None) -> None:
         self._device = device
+        # The old form belongs to the previous scanner.
+        self._descriptors = []
+        self._clear_form()
         if device is None:
             self._device_label.setText("No scanner selected.")
-            self._descriptors = []
-            self._clear_form()
+            self._status.setText("")
         else:
             self._device_label.setText(f"{device.description}  ({device.name})")
             self._status.setText("Loading options…")
             self.set_busy(True)
 
     def set_busy(self, busy: bool) -> None:
-        self._apply_button.setEnabled(not busy)
         self._revert_button.setEnabled(not busy)
         self._scroll.setEnabled(not busy)
         self._advanced_box.setEnabled(not busy)
@@ -137,7 +143,7 @@ class OptionsPage(QWidget):
                 self._advanced_form.addRow(label, widget)
             else:
                 self._form.addRow(label, widget)
-        self._status.setText(f"{len(options)} option(s) loaded. All unset — scanner defaults used.")
+        self._status.setText(f"{len(options)} option(s) loaded. {_UNSET_HINT}")
         self.set_busy(False)
 
     def set_error(self, message: str) -> None:
@@ -153,9 +159,7 @@ class OptionsPage(QWidget):
         self._preset_combo.blockSignals(True)
         self._preset_combo.clear()
         self._preset_combo.addItems(sorted(self._presets))
-        index = self._preset_combo.findText(current)
-        if index >= 0:
-            self._preset_combo.setCurrentIndex(index)
+        self._preset_combo.setCurrentIndex(self._preset_combo.findText(current))
         self._preset_combo.blockSignals(False)
         self._delete_preset_button.setEnabled(bool(self._presets))
 
@@ -177,16 +181,11 @@ class OptionsPage(QWidget):
                 widget.set_value(str(value))
                 return
 
-    def _apply(self) -> None:
-        values = self.current_values()
-        self._status.setText(f"Applied {len(values)} option(s).")
-        self.options_applied.emit(values)
-
     def _revert(self) -> None:
-        """Clear all options so the scanner uses its own defaults."""
+        """Clear all options."""
         for descriptor, widget in zip(self._descriptors, self._widgets):
             widget.set_value("")
-        self._status.setText("Cleared options; scanner defaults will be used.")
+        self._status.setText(f"Options cleared. {_UNSET_HINT}")
 
     def _on_preset_selected(self, name: str) -> None:
         values = self._presets.get(name)
@@ -195,7 +194,7 @@ class OptionsPage(QWidget):
         for descriptor, widget in zip(self._descriptors, self._widgets):
             if descriptor.name in values:
                 widget.set_value(str(values[descriptor.name]))
-        self._status.setText(f"Preset '{name}' loaded. Press Apply to use it.")
+        self._status.setText(f"Preset '{name}' loaded.")
 
     def _save_preset(self) -> None:
         name, accepted = QInputDialog.getText(

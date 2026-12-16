@@ -51,6 +51,18 @@ class FindPhotoBoxesTest(unittest.TestCase):
                    for b in boxes]
         self.assertEqual(centres, sorted(centres))
 
+    def test_photographs_side_by_side_need_not_line_up(self):
+        page = make_page(((100, 110, 400, 500), (500, 100, 800, 500)))
+        boxes = photos.find_photo_boxes(page)
+        self.assertLess(boxes[0].corners[:, 0].min(), boxes[1].corners[:, 0].min())
+
+    def test_left_out_photographs_are_counted(self):
+        page = make_page(((0, 100, 300, 500), RIGHT_PHOTO))
+        boxes, skipped = photos.detect_photos(page)
+        self.assertEqual((len(boxes), skipped), (1, 1))
+        _, skipped = photos.detect_photos(make_page(), max_photos=1)
+        self.assertEqual(skipped, 1)
+
     def test_area_is_reported(self):
         boxes = photos.find_photo_boxes(make_page())
         expected = (LEFT_PHOTO[2] - LEFT_PHOTO[0]) * (LEFT_PHOTO[3] - LEFT_PHOTO[1])
@@ -94,12 +106,24 @@ class CropPhotoTest(unittest.TestCase):
         self.assertLess(float(crop.mean()), 120)  # dark photo, not white page
 
 
+    def test_rotated_photographs_keep_their_size(self):
+        for angle in (0, 30, 44, 45, 46, 60, 90):
+            page = make_page(())
+            box = cv2.boxPoints(((500, 400), (400, 250), angle))
+            cv2.fillPoly(page, [box.astype(np.int32)], (60, 60, 60))
+            crop = photos.crop_photo(page, photos.find_photo_boxes(page)[0].corners)
+            with self.subTest(angle=angle):
+                short, long = sorted(crop.shape[:2])
+                self.assertAlmostEqual(short, 250, delta=3)
+                self.assertAlmostEqual(long, 400, delta=3)
+
+
 class ProcessImageTest(unittest.TestCase):
     def test_writes_numbered_files(self):
         page = make_page()
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp)
-            written = photos.process_image(page, output)
+            written = photos.process_image(page, output).paths
             self.assertEqual(
                 [path.name for path in written], ["000001.jpg", "000002.jpg"]
             )
@@ -111,7 +135,7 @@ class ProcessImageTest(unittest.TestCase):
     def test_numbering_continues(self):
         page = make_page()
         with tempfile.TemporaryDirectory() as tmp:
-            written = photos.process_image(page, Path(tmp), start_number=7)
+            written = photos.process_image(page, Path(tmp), start_number=7).paths
             self.assertEqual(
                 [path.name for path in written], ["000007.jpg", "000008.jpg"]
             )
@@ -120,7 +144,7 @@ class ProcessImageTest(unittest.TestCase):
         page = make_page()
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "photos"
-            written = photos.process_image(page, output)
+            written = photos.process_image(page, output).paths
             self.assertTrue(output.is_dir())
             self.assertEqual(len(written), 2)
 
@@ -131,7 +155,7 @@ class ProcessScanTest(unittest.TestCase):
             scan = Path(tmp) / "000001.tiff"
             self.assertTrue(cv2.imwrite(str(scan), make_page()))
             output = Path(tmp) / "photos"
-            written = photos.process_scan(scan, output)
+            written = photos.process_scan(scan, output).paths
             self.assertEqual(len(written), 2)
             self.assertTrue(all(path.exists() for path in written))
 

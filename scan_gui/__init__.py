@@ -1,3 +1,3 @@
-"""scan-gui: Qt6 GUI for SANE scanners with photo detection and cropping."""
+"""Photo Scan: Qt6 GUI for SANE scanners with photo detection and cropping."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.1"

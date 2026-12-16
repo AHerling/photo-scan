@@ -24,13 +24,6 @@ from PySide6.QtCore import QObject, QProcess, Signal
 from scan_gui.models import OptionConstraint, OptionDescriptor, OptionType
 
 
-def find_option(options, name):
-    for option in options:
-        if option.name == name:
-            return option
-    return None
-
-
 def option_minimum(option: OptionDescriptor):
     """The smallest value an option accepts, if known."""
     constraint = option.constraint
@@ -119,8 +112,13 @@ def build_option_arguments(
         value = values.get(option.name)
         if value is None or value == "":
             continue
-        arguments.append(option.flag or f"--{option.name}")
-        arguments.append(str(value))
+        flag = option.flag or f"--{option.name}"
+        if option.type == OptionType.BOOL:
+            # The value of a BOOL option is optional to scanimage, so it only
+            # counts when glued on; "--flag yes" is rejected as a stray word.
+            arguments.append(f"{flag}={value}")
+        else:
+            arguments += [flag, str(value)]
     return arguments
 
 
@@ -157,7 +155,9 @@ def _build_option(header: re.Match, description_lines: list[str]) -> OptionDescr
         constraint = (OptionConstraint.LIST, choices)
     else:
         spec = _BRACKET_RE.sub("", rest).strip().removesuffix(",...").strip()
-        range_match = _RANGE_RE.match(spec)
+        # Options the scanner can set by itself print "auto|" first. Leaving
+        # a range unset means the same thing, so only lists keep the word.
+        range_match = _RANGE_RE.match(spec.removeprefix("auto|"))
         free_match = _FREE_TYPE_RE.match(spec)
         if range_match:
             low = float(range_match.group("min"))
@@ -227,25 +227,42 @@ class OptionLoader(QObject):
         self._process = QProcess(self)
         self._process.finished.connect(self._on_finished)
         self._process.errorOccurred.connect(self._on_error)
+        self._discard = False             # the running result is not wanted
+        self._pending: str | None = None  # device to load once it has died
 
     @property
     def busy(self) -> bool:
         return self._process.state() != QProcess.ProcessState.NotRunning
 
     def load(self, device: str) -> None:
-        """Start loading the options of `device`. Ignored if one is running."""
+        """Load the options of `device`, replacing a load that is running."""
         if self.busy:
+            self.cancel()
+            self._pending = device
             return
+        self._discard = False
         self.load_started.emit()
         self._process.start("scanimage", ["-d", device] + ALL_OPTIONS_ARGS)
 
+    def cancel(self) -> None:
+        """Abandon the running load; nothing is reported for it."""
+        self._pending = None
+        if self.busy:
+            self._discard = True
+            self._process.kill()
+
     def stop(self) -> None:
         """Kill any in-flight scanimage process (call on window close)."""
+        self.cancel()
         if self.busy:
-            self._process.kill()
             self._process.waitForFinished(1000)
 
     def _on_finished(self, exit_code: int, _status) -> None:
+        if self._discard:
+            device, self._pending = self._pending, None
+            if device is not None:
+                self.load(device)
+            return
         stdout = self._process.readAllStandardOutput().data().decode("utf-8", "replace")
         if exit_code != 0:
             stderr = self._process.readAllStandardError().data().decode("utf-8", "replace")

@@ -137,6 +137,7 @@ class ScanPage(QWidget):
     def set_processing(self, processing: bool) -> None:
         """While the photos are being cropped: Start is off, Cancel stays off."""
         self._start_button.setEnabled(not processing)
+        self._preview_button.setEnabled(not processing)
         self._cancel_button.setEnabled(False)
 
     def set_progress(self, percent: int) -> None:

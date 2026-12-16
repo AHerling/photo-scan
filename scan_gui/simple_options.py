@@ -40,6 +40,10 @@ _MODE_LABELS: dict[str, tuple[str, int]] = {
 # scanner accepts depends on its own range.
 _RESOLUTION_PRESETS = (1200, 600, 300, 200, 150, 100, 75, 50)
 
+# What is picked when the user has not chosen: the highest resolution up to
+# this one. A full page at 4800 dpi would be a file of more than 6 GB.
+DEFAULT_RESOLUTION = 1200
+
 # The bit depths offered when a scanner has no scan mode of its own.
 _BIT_DEPTH_PRESETS = (16, 12, 8, 4, 1)
 
@@ -57,7 +61,7 @@ def colour_choices(options: list[OptionDescriptor]) -> list[SimpleChoice]:
     """The colour choices: full colour first, black and white last.
 
     Uses the scanner's scan mode (`--mode`); scanners without one fall back
-    to their bit depth (`--bit-depth`). An empty list means the scanner does
+    to their bit depth (`--depth`). An empty list means the scanner does
     not offer the choice at all.
     """
     mode = find_option(options, "mode")
@@ -67,7 +71,7 @@ def colour_choices(options: list[OptionDescriptor]) -> list[SimpleChoice]:
             ranked = sorted(values, key=_mode_rank)
             return [SimpleChoice(_mode_label(value), value, mode.name) for value in ranked]
 
-    depth = find_option(options, "bit-depth")
+    depth = find_option(options, "depth") or find_option(options, "bit-depth")
     if depth is not None:
         values = option_values(depth)
         if values:
@@ -81,19 +85,34 @@ def resolution_choices(options: list[OptionDescriptor]) -> list[SimpleChoice]:
     resolution = find_option(options, "resolution")
     if resolution is None:
         return []
-    values = option_values(resolution)
-    if not values:
-        return []
+    values = [value for value in option_values(resolution) if _as_int(value) > 0]
     ordered = sorted(values, key=_as_int, reverse=True)
     return [SimpleChoice(f"{value} dpi", value, resolution.name) for value in ordered]
 
 
+def default_resolution(choices: list[SimpleChoice]) -> str | None:
+    """The resolution to start from: the highest up to DEFAULT_RESOLUTION."""
+    values = [choice.value for choice in choices]
+    sensible = [value for value in values if _as_int(value) <= DEFAULT_RESOLUTION]
+    if sensible:
+        return max(sensible, key=_as_int)
+    return min(values, key=_as_int, default=None)
+
+
+def is_black_and_white(mode: str) -> bool:
+    return _mode_rank(mode) == 2
+
+
 def find_option(options: list[OptionDescriptor], name: str) -> OptionDescriptor | None:
-    """Find an option by name, ignoring case and dashes."""
+    """Find a settable option by name, ignoring case and dashes.
+
+    Inactive and read-only options are left out: scanimage fails when it is
+    asked to set one.
+    """
     wanted = _normalise(name)
     for option in options:
         if _normalise(option.name) == wanted:
-            return option
+            return None if option.inactive or option.read_only else option
     return None
 
 
@@ -111,13 +130,15 @@ def option_values(option: OptionDescriptor) -> list[str]:
     if constraint[0] == OptionConstraint.RANGE:
         _, low, high, step = constraint
         presets = (
-            _RESOLUTION_PRESETS if option.unit == "dpi" else _BIT_DEPTH_PRESETS
+            _RESOLUTION_PRESETS
+            if option.unit == "dpi" or _normalise(option.name) == "resolution"
+            else _BIT_DEPTH_PRESETS
         )
         values = [value for value in presets if _in_range(value, low, high, step)]
         for extra in (high, low):
             if _in_range(extra, low, high, step) and extra not in values:
                 values.append(extra)
-        return sorted({int(value) for value in values}, reverse=True)
+        return [str(n) for n in sorted({int(value) for value in values}, reverse=True)]
     return []
 
 
@@ -143,6 +164,6 @@ def _normalise(value: str) -> str:
 
 def _as_int(value: str) -> int:
     try:
-        return int(value)
+        return int(float(value))
     except ValueError:
         return 0
